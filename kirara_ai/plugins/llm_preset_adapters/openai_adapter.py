@@ -22,7 +22,9 @@ from .utils import guess_openai_model, pick_tool_calls
 
 logger = get_logger("OpenAIAdapter")
 
-async def convert_parts_factory(messages: LLMChatMessage, media_manager: MediaManager) -> list[dict]:
+async def convert_parts_factory(
+    messages: LLMChatMessage, media_manager: MediaManager, include_tool_reasoning: bool = False,
+) -> list[dict]:
     if messages.role == "tool":
         # typing.cast 指定类型，避免mypy报错
         elements = cast(list[LLMToolResultContent], messages.content)
@@ -52,6 +54,7 @@ async def convert_parts_factory(messages: LLMChatMessage, media_manager: MediaMa
         parts: list[dict[str, Any]] = []
         elements = cast(list[LLMChatContentPartType], messages.content)
         tool_calls: list[dict[str, Any]] = []
+        response: Dict[str, Any] = {"role": messages.role}
         for element in elements:
             if isinstance(element, LLMChatTextContent):
                 parts.append(element.model_dump(mode="json"))
@@ -66,6 +69,8 @@ async def convert_parts_factory(messages: LLMChatMessage, media_manager: MediaMa
                     }
                 })
             elif isinstance(element, LLMToolCallContent):
+                if include_tool_reasoning and messages.role == "assistant" and element.reasoning_content is not None:
+                    response["reasoning_content"] = element.reasoning_content
                 tool_calls.append({
                     "type": "function",
                     "id": element.id,
@@ -74,16 +79,19 @@ async def convert_parts_factory(messages: LLMChatMessage, media_manager: MediaMa
                         "arguments": json.dumps(element.parameters or {}, ensure_ascii=False),
                     }
                 })
-        response: Dict[str, Any] = {"role": messages.role}
         if parts:
             response["content"] = parts
         if tool_calls:
             response["tool_calls"] = tool_calls
         return [response]
 
-async def convert_llm_chat_message_to_openai_message(messages: list[LLMChatMessage], media_manager: MediaManager) -> list[dict]:
+async def convert_llm_chat_message_to_openai_message(
+    messages: list[LLMChatMessage], media_manager: MediaManager, include_tool_reasoning: bool = False,
+) -> list[dict]:
     # gather 必须先包一层异步函数，转化为协程对象， 否侧报错
-    results = await asyncio.gather(*[convert_parts_factory(msg, media_manager) for msg in messages])
+    results = await asyncio.gather(*(
+        convert_parts_factory(msg, media_manager, include_tool_reasoning) for msg in messages
+    ))
     # 扁平化结果, 展开所有列表
     return [item for sublist in results for item in sublist]
 
@@ -109,6 +117,11 @@ class OpenAIAdapterChatBase(LLMBackendAdapter, AutoDetectModelsProtocol, LLMChat
     
     def __init__(self, config: OpenAIConfig):
         self.config = config
+
+    def _interleaved_reasoning_effort(self, model: str | None) -> str | None:
+        """Enable effort and tool-turn reasoning replay for models that require both."""
+        return None
+
     @trace_llm_chat
     def chat(self, req: LLMChatRequest) -> LLMChatResponse:
         api_url = f"{self.config.api_base}/chat/completions"
@@ -117,9 +130,13 @@ class OpenAIAdapterChatBase(LLMBackendAdapter, AutoDetectModelsProtocol, LLMChat
             "Content-Type": "application/json",
         }
         
+        effort = self._interleaved_reasoning_effort(req.model)
         data = {
-            "messages": asyncio.run(convert_llm_chat_message_to_openai_message(req.messages, self.media_manager)),
+            "messages": asyncio.run(convert_llm_chat_message_to_openai_message(
+                req.messages, self.media_manager, include_tool_reasoning=effort is not None,
+            )),
             "model": req.model,
+            "reasoning_effort": effort,
             "frequency_penalty": req.frequency_penalty,
             "max_completion_tokens": req.max_tokens, # 最新的reference废除max_tokens，改为如上参数
             "presence_penalty": req.presence_penalty,
@@ -157,11 +174,17 @@ class OpenAIAdapterChatBase(LLMBackendAdapter, AutoDetectModelsProtocol, LLMChat
         # 检测tool_calls字段是否存在和是否不为None. tool_call时content字段无有效信息，暂不记录
         content: list[LLMChatContentPartType] = []
         if tool_calls := message.get("tool_calls", None):
-            content = [LLMToolCallContent(
+            calls = [LLMToolCallContent(
                 id=call["id"],
                 name=call["function"]["name"],
                 parameters=json.loads(call["function"].get("arguments", "{}"))
             ) for call in tool_calls]
+            if effort is not None:
+                # Reasoning belongs to the entire assistant turn, including parallel calls.
+                calls[0].reasoning_content = message.get("reasoning_content")
+                if message.get("content"):
+                    content.append(LLMChatTextContent(text=message["content"]))
+            content.extend(calls)
         else:
             content = [LLMChatTextContent(text=message.get("content", ""))]
 
