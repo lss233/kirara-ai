@@ -99,7 +99,6 @@ class MemoryManager(MediaReferenceProvider[List[MemoryEntry]]):
 
     def query(self, scope: MemoryScope, sender: ChatSender, extra_identifier: Optional[str] = None) -> List[MemoryEntry]:
         """查询历史记忆"""
-        relevant_memories = []
         scope_key = scope.get_scope_key(sender)
         if extra_identifier is not None:
             scope_key = f"{extra_identifier}-{scope_key}"
@@ -107,16 +106,10 @@ class MemoryManager(MediaReferenceProvider[List[MemoryEntry]]):
         if scope_key not in self.memories:
             self.memories[scope_key] = self.persistence.load(scope_key)
 
-        # 遍历所有记忆，找出作用域内的记忆
-        for scope_key, entries in self.memories.items():
-
-            for entry in entries:
-                if scope.is_in_scope(entry.sender, sender):
-                    relevant_memories.append(entry)
-
-        # 按时间排序
-        relevant_memories.sort(key=lambda x: x.timestamp)
-        return relevant_memories
+        return sorted(
+            (entry for entry in self.memories[scope_key] if scope.is_in_scope(entry.sender, sender)),
+            key=lambda entry: entry.timestamp,
+        )
 
     def shutdown(self):
         """关闭记忆系统，确保数据持久化"""
