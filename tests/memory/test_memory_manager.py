@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import datetime
 from typing import Dict, List
 from unittest.mock import MagicMock
@@ -11,7 +12,7 @@ from kirara_ai.memory.composes import MemoryComposer, MemoryDecomposer
 from kirara_ai.memory.entry import MemoryEntry
 from kirara_ai.memory.memory_manager import MemoryManager
 from kirara_ai.memory.persistences.base import MemoryPersistence
-from kirara_ai.memory.scopes import MemoryScope
+from kirara_ai.memory.scopes import MemberScope, MemoryScope
 
 
 # ==================== Dummy Persistence ====================
@@ -138,6 +139,19 @@ class TestMemoryManager:
         # 验证只保留了最新的2条
         assert len(memory_manager.memories["test_scope"]) == 2
         assert memory_manager.memories["test_scope"][-1].content == "message 2"
+
+    def test_query_uses_the_requested_workflow_key(
+        self, memory_manager: MemoryManager, test_entry: MemoryEntry,
+    ) -> None:
+        scope = MemberScope()
+        workflows = (None, "morning", "evening")
+        for workflow in workflows:
+            entry = replace(test_entry, content=workflow or "default")
+            memory_manager.store(scope, entry, workflow)
+
+        for workflow in workflows:
+            entries = memory_manager.query(scope, test_entry.sender, workflow)
+            assert [entry.content for entry in entries] == [workflow or "default"]
 
     def test_shutdown(self, memory_manager, test_entry):
         """测试关闭"""

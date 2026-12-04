@@ -27,6 +27,8 @@ class LLMToolCallContent(BaseModel):
     id: str
     name: str
     parameters: Optional[dict] = None
+    # Some providers need the assistant's reasoning when replaying a tool call.
+    reasoning_content: Optional[str] = None
 
     @classmethod
     @field_validator("parameters", mode="before")

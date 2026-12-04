@@ -156,24 +156,23 @@ class LLMChatMessageProcessor(MessageProcessor):
         }
 
     def process(self, message: LLMChatMessage, context: Dict) -> str:
-        result = ""
-        temp = ""
+        parts = []
+        has_visible_content = False
 
         for part in message.content:
-            part_type = type(part)
             for processor_type, processor in self.content_processors.items():
-                if issubclass(part_type, processor_type):
-                    if part_type in [LLMToolCallContent, LLMToolResultContent]:
-                            # 工具调用和结果直接添加到结果中，不经过temp
-                        result += processor.process(part, context)
-                    else:
-                        # 其他内容添加到temp中
-                        temp += processor.process(part, context)
+                if isinstance(part, processor_type):
+                    rendered = processor.process(part, context)
+                    parts.append(rendered)
+                    if not isinstance(part, (LLMToolCallContent, LLMToolResultContent)) and rendered.strip("\n"):
+                        has_visible_content = True
+                    break
 
-        if temp.strip("\n"):
-            result += f"你回答: \n{temp}"
-
-        return result
+        # The decomposers use the first reply marker to separate the user and assistant.
+        if has_visible_content and not context.get("has_reply_marker"):
+            parts.insert(0, "你回答: \n")
+            context["has_reply_marker"] = True
+        return "".join(parts)
 
 
 class ProcessorFactory:
