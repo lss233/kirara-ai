@@ -14,7 +14,7 @@ MULTIMODAL_REASONING_MODELS = {"MiniMax-M4", "MiniMax-M3.1-Flash"}
 class MinimaxConfig(OpenAIConfig):
     api_base: str = "https://api.minimax.cn/v1"
     reasoning_effort: Literal["low", "medium", "high", "xhigh", "max"] = Field(
-        default="max", description="MiniMax-M4 和 MiniMax-M3.1-Flash 的思考深度",
+        default="max", description="Thinking depth for MiniMax-M4 and MiniMax-M3.1-Flash",
     )
 
 

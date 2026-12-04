@@ -82,7 +82,7 @@
 * [x] 支持 QQ、Telegram、Discord、微信  
 * [x] 可作为 HTTP 服务端提供 Web API
 * [x] 支持 OpenAI、DeepSeek、Claude、Gemini、Qwen、Mistral、豆包、Minimax、Kimi、Mistral 等主流大模型
-  * 在 `Minimax` 后端自动检测或手动添加 `MiniMax-M4`，然后在聊天工作流选择该模型。后端的 `reasoning_effort` 支持 `low`、`medium`、`high`、`xhigh`、`max`（默认），也适用于 `MiniMax-M3.1-Flash`。国内平台使用 `https://api.minimax.cn/v1`，国际平台使用 `https://api.minimax.io/v1`。
+  * Auto-detect or add `MiniMax-M4` in the `Minimax` backend, then select it in your chat workflow. Set `reasoning_effort` to `low`, `medium`, `high`, `xhigh` or `max` (default). This also works with `MiniMax-M3.1-Flash`. Use `https://api.minimax.cn/v1` for China or `https://api.minimax.io/v1` for the international platform.
 * [x] 支持插件机制
 * [x] 支持条件触发
 * [x] 支持管理员指令
