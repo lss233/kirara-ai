@@ -45,7 +45,7 @@ class CombinedDispatchRule(BaseModel):
             
             # 如果组内没有规则，视为匹配
             if len(group.rules) == 0:
-                return True
+                continue
 
             # 获取组内所有规则的匹配结果
             rule_results = []
