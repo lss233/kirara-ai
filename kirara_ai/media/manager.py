@@ -168,6 +168,8 @@ class MediaManager:
 
         # 检查是否已存在相同 media_id 的媒体
         if media_id in self.metadata_cache:
+            if reference_id:
+                self.add_reference(media_id, reference_id)
             self.logger.info(f"Media already exists: {media_id}")
             return media_id
 
