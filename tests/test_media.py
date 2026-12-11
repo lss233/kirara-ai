@@ -237,6 +237,31 @@ class TestMediaManager(unittest.TestCase):
         # 验证媒体是否被删除
         self.assertIsNone(self.media_manager.get_metadata(media_id))
 
+    def test_duplicate_registration_preserves_references(self):
+        media_id = asyncio.run(self.media_manager.register_from_path(
+            self.test_image_path, reference_id="ref1"
+        ))
+        duplicate_id = asyncio.run(self.media_manager.register_from_path(
+            self.test_image_path, reference_id="ref2"
+        ))
+        unreferenced_id = asyncio.run(self.media_manager.register_from_path(
+            self.test_image_path
+        ))
+        self.assertEqual(media_id, duplicate_id)
+        self.assertEqual(media_id, unreferenced_id)
+
+        reopened = MediaManager(media_dir=self.media_dir)
+        metadata = reopened.get_metadata(media_id)
+        assert metadata is not None and metadata.path is not None
+        self.assertEqual(metadata.references, {"ref1", "ref2"})
+        media_path = Path(metadata.path)
+
+        reopened.remove_reference(media_id, "ref1")
+        metadata = reopened.get_metadata(media_id)
+        assert metadata is not None
+        self.assertEqual(metadata.references, {"ref2"})
+        self.assertTrue(media_path.is_file())
+
     def test_search(self):
         """测试搜索功能"""
         # 注册多个媒体
