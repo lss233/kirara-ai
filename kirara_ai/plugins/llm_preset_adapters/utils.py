@@ -138,7 +138,7 @@ def guess_qwen_model(model_id: str) -> Tuple[ModelType, int] | None:
         return (ModelType.Embedding, EmbeddingModelAbility.TextEmbedding.value | EmbeddingModelAbility.ImageEmbedding.value | EmbeddingModelAbility.AudioEmbedding.value | EmbeddingModelAbility.VideoEmbedding.value | EmbeddingModelAbility.Batch.value)
     
     # 通义千问多模态模型
-    if "-vl" in model_id or "qvq-":
+    if ("qwen" in model_id and "-vl" in model_id) or "qvq-" in model_id:
         return (ModelType.LLM, LLMAbility.TextChat.value | LLMAbility.ImageInput.value)
     
     if "-audio" in model_id:
