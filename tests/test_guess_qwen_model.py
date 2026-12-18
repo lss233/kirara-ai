@@ -30,9 +30,14 @@ from kirara_ai.plugins.llm_preset_adapters.utils import guess_qwen_model
             (ModelType.LLM, LLMAbility.TextChat.value | LLMAbility.ImageInput.value),
         ),
         (
+            "qwen2.5-vl-72b-instruct",
+            (ModelType.LLM, LLMAbility.TextChat.value | LLMAbility.ImageInput.value),
+        ),
+        (
             "qvq-72b-preview",
             (ModelType.LLM, LLMAbility.TextChat.value | LLMAbility.ImageInput.value),
         ),
+        ("deepseek-vl-7b", None),
         (
             "qwen-audio-turbo",
             (ModelType.LLM, LLMAbility.TextChat.value | LLMAbility.AudioInput.value),
