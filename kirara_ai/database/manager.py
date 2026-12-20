@@ -6,6 +6,7 @@ from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from sqlalchemy import MetaData, create_engine
+from sqlalchemy.engine import URL
 from sqlalchemy.orm import Session, declarative_base, sessionmaker
 
 from kirara_ai.ioc.container import DependencyContainer
@@ -20,7 +21,7 @@ metadata = MetaData()
 class DatabaseManager:
     """数据库管理器，负责管理数据库连接和会话"""
 
-    def __init__(self, container: DependencyContainer, database_url: Optional[str] = None, is_debug: bool = False):
+    def __init__(self, container: DependencyContainer, database_url: Optional[str | URL] = None, is_debug: bool = False):
         self.container = container
         self.engine = None
         self.session_factory = None
@@ -65,10 +66,10 @@ class DatabaseManager:
             else:
                 alembic_cfg = Config(alembic_ini_path)
                 
-            alembic_cfg.set_main_option("sqlalchemy.url", str(self.engine.url))
-
-            # 检查是否需要迁移
-            with self.engine.connect() as connection:
+            # Reuse the application connection rather than serializing its URL.
+            # Windows paths and SQLite's :memory: URL can contain percent escapes.
+            with self.engine.begin() as connection:
+                alembic_cfg.attributes["connection"] = connection
                 context = MigrationContext.configure(connection)
                 current_rev = context.get_current_revision()
                 
