@@ -1,49 +1,73 @@
-name: Docker build with tags
+name: Docker release image
 
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [master]
   push:
-    tags:
-      - '**'
+    tags: ['v*']
+
+permissions:
+  contents: read
 
 jobs:
-  docker:
-    runs-on: ubuntu-latest
+  smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux/amd64
+          - runner: ubuntu-24.04-arm
+            platform: linux/arm64
+    runs-on: ${{ matrix.runner }}
     steps:
-      - name: Set output
-        id: vars
-        run: echo "tag=${GITHUB_REF#refs/*/}" >> $GITHUB_OUTPUT
-      - name: Check output
-        env:
-          RELEASE_VERSION: ${{ steps.vars.outputs.tag }}
-        run: |
-          echo $RELEASE_VERSION
-          echo ${{ steps.vars.outputs.tag }}
-      -
-        name: Checkout
-        uses: actions/checkout@v4
-      -
-        name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
-      -
-        name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-      -
-        name: qemu workaround
-        run: docker run --rm --privileged multiarch/qemu-user-static --reset -p yes -c yes
-      -
-        name: Login to Docker Hub
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build without pushing
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          load: true
+          tags: kirara-ai:release-smoke
+      - name: Verify WebUI, existing data, and media binaries
+        run: bash .github/scripts/smoke-release-docker.sh kirara-ai:release-smoke
+
+  publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: smoke
+    runs-on: ubuntu-24.04
+    env:
+      IMAGE: lss233/kirara-agent-framework
+      RELEASE_TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Login to Docker Hub
         uses: docker/login-action@v3
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-      -
-        name: Build and push
-        uses: docker/build-push-action@v4
+      - name: Publish the versioned image
+        id: image
+        uses: docker/build-push-action@v6
         with:
           context: .
           push: true
-          platforms: 'linux/amd64,linux/arm64'
-          tags: lss233/kirara-agent-framework:${{ steps.vars.outputs.tag }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          platforms: linux/amd64,linux/arm64
+          tags: ${{ env.IMAGE }}:${{ env.RELEASE_TAG }}
+          labels: org.opencontainers.image.revision=${{ github.sha }}
+      - name: Verify the public tag resolves to the built manifest
+        env:
+          IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          test -n "$IMAGE_DIGEST"
+          docker buildx imagetools inspect "$IMAGE:$RELEASE_TAG" \
+            --format '{{json .Manifest}}' |
+            jq -e --arg digest "$IMAGE_DIGEST" '
+              .digest == $digest and
+              ([.manifests[].platform | select(.os == "linux") | .architecture] |
+               index("amd64") != null and index("arm64") != null)
+            '

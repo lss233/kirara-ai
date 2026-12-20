@@ -3,115 +3,109 @@ name: Windows Quickstart
 on:
   workflow_dispatch:
   push:
-    branches: ['master']
-    tags: ['**']
+    branches: [master]
   pull_request:
-    branches: ['master']
+    branches: [master]
+  release:
+    types: [published]
+
+permissions:
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'release' }}
 
 env:
-  PYTHON_VERSION: "3.13.2.0"
-  WINPYTHON_URL: "https://github.com/winpython/winpython/releases/download/13.1.202502222final/Winpython64-3.13.2.0dot.zip"
-  DIST_DIR: "C:/dist"
-  BUILD_DIR: "C:/build"
-  PACKAGE_NAME: "quickstart-windows-kirara-ai-amd64"
+  WINPYTHON_URL: https://github.com/winpython/winpython/releases/download/13.1.202502222final/Winpython64-3.13.2.0dot.zip
+  FFMPEG_VERSION: '8.1.2'
+  FFMPEG_SHA256: db580001caa24ac104c8cb856cd113a87b0a443f7bdf47d8c12b1d740584a2ec
+  WEBUI_VERSION: '0.1.0'
+  DIST_DIR: 'C:/dist'
+  BUILD_DIR: 'C:/build'
+  PACKAGE_NAME: quickstart-windows-kirara-ai-amd64
 
 jobs:
   build:
-    name: Windows Quickstart
     runs-on: windows-latest
-    
     steps:
-    - name: Checkout repository
-      uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
 
-    - name: Set up Python for building
-      uses: actions/setup-python@v5
-      with:
-        python-version: '3.11'
-        cache: 'pip'
+      - name: Build wheel
+        run: |
+          python -m pip install build
+          python -m build --wheel
 
-    - name: Build wheel package
-      run: |
-        python -m pip install build
-        python -m build
-        # 获取生成的wheel文件名
-        $WheelFile = Get-ChildItem -Path "dist" -Filter "*.whl" | Select-Object -First 1 -ExpandProperty Name
-        echo "WHEEL_FILE=$WheelFile" >> $env:GITHUB_ENV
+      - name: Install the app into portable Python
+        run: |
+          New-Item -ItemType Directory -Force $env:DIST_DIR, $env:BUILD_DIR
+          $zip = Join-Path $env:BUILD_DIR 'winpython.zip'
+          Invoke-WebRequest -Uri $env:WINPYTHON_URL -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath $env:DIST_DIR
+          $python = Join-Path $env:DIST_DIR 'WPy64-31320/python/python.exe'
+          $wheel = (Get-ChildItem 'dist' -Filter '*.whl' | Select-Object -First 1).FullName
+          & $python -m pip install $wheel
+          if ($LASTEXITCODE -ne 0) { throw 'Portable Python could not install the wheel' }
+          & $python -m pip check
 
-    - name: Prepare distribution environment
-      run: |
-        # 创建必要的目录
-        mkdir ${{ env.DIST_DIR }}
-        mkdir ${{ env.BUILD_DIR }}
-        
-        # 下载 WinPython
-        Invoke-WebRequest -Uri "${{ env.WINPYTHON_URL }}" -OutFile "${{ env.BUILD_DIR }}/winpython.zip"
-        Expand-Archive "${{ env.BUILD_DIR }}/winpython.zip" -DestinationPath "${{ env.DIST_DIR }}"
+      - name: Download and verify FFmpeg
+        run: |
+          $name = "ffmpeg-$env:FFMPEG_VERSION-essentials_build"
+          $zip = Join-Path $env:BUILD_DIR "$name.zip"
+          Invoke-WebRequest -Uri "https://github.com/GyanD/codexffmpeg/releases/download/$env:FFMPEG_VERSION/$name.zip" -OutFile $zip
+          if ((Get-FileHash -Path $zip -Algorithm SHA256).Hash -ne $env:FFMPEG_SHA256) {
+            throw 'FFmpeg SHA-256 did not match the pinned release asset'
+          }
+          Expand-Archive -Path $zip -DestinationPath $env:BUILD_DIR
+          Move-Item -LiteralPath (Join-Path $env:BUILD_DIR $name) -Destination (Join-Path $env:DIST_DIR 'ffmpeg')
 
-    - name: Install project and dependencies
-      run: |
-        cd ${{ env.DIST_DIR }}
-        ./WPy64-31320/python/python.exe -m pip install "${{ github.workspace }}/dist/${{ env.WHEEL_FILE }}"
-        ./WPy64-31320/python/python.exe -m pip install --upgrade pip
+      - name: Download VC++ Runtime
+        run: |
+          Invoke-WebRequest -Uri 'https://aka.ms/vs/17/release/vc_redist.x64.exe' -OutFile (Join-Path $env:DIST_DIR '【语音功能依赖】vc_redist.x64.exe')
 
-    - name: Download and setup FFmpeg
-      run: |
-        Invoke-WebRequest -Uri "https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-7.0.2-essentials_build.7z" -OutFile "${{ env.BUILD_DIR }}/ffmpeg.7z"
-        7z x "${{ env.BUILD_DIR }}/ffmpeg.7z" -o"${{ env.DIST_DIR }}/ffmpeg"
-        mv "${{ env.DIST_DIR }}/ffmpeg/ffmpeg-7.0.2-essentials_build" "${{ env.DIST_DIR }}/ffmpeg/bin"
+      - name: Install the packaged WebUI
+        run: |
+          $tgz = Join-Path $env:BUILD_DIR 'webui.tgz'
+          Invoke-WebRequest -Uri "https://registry.npmjs.org/kirara-ai-webui/-/kirara-ai-webui-$env:WEBUI_VERSION.tgz" -OutFile $tgz
+          tar.exe -xzf $tgz -C $env:BUILD_DIR
+          if ($LASTEXITCODE -ne 0) { throw 'WebUI extraction failed' }
+          Copy-Item -Path (Join-Path $env:BUILD_DIR 'package/dist') -Destination (Join-Path $env:DIST_DIR 'web') -Recurse
+          if (-not (Test-Path (Join-Path $env:DIST_DIR 'web/index.html'))) { throw 'WebUI index.html is missing' }
 
-    - name: Download VC++ Runtime
-      run: |
-        Invoke-WebRequest -Uri "https://aka.ms/vs/17/release/vc_redist.x64.exe" -OutFile "${{ env.DIST_DIR }}/【语音功能依赖】vc_redist.x64.exe"
+      - name: Build the release ZIP
+        run: |
+          Copy-Item '.github/quickstarts/windows/scripts/*' -Destination $env:DIST_DIR -Recurse
+          Copy-Item 'data' -Destination $env:DIST_DIR -Recurse
+          tar.exe -a -cf "$env:BUILD_DIR/$env:PACKAGE_NAME.zip" -C $env:DIST_DIR .
+          if ($LASTEXITCODE -ne 0) { throw 'Quickstart archive creation failed' }
 
-    - name: Setup Web UI
-      env:
-        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      run: |
-        # 下载 Web UI 压缩包到临时目录
-        $release = Invoke-RestMethod -Uri "https://api.github.com/repos/DarkSkyTeam/chatgpt-for-bot-webui/releases" -Headers @{Authorization = "Bearer $env:GH_TOKEN"}
-        $web_ui_url = $release[0].assets[0].browser_download_url
-        $zip_file = "${{ env.BUILD_DIR }}/webui.zip"
-        Invoke-WebRequest -Uri $web_ui_url -OutFile $zip_file
+      - name: Start the extracted ZIP with existing data
+        run: |
+          .github/scripts/smoke-release-windows.ps1 -Archive "$env:BUILD_DIR/$env:PACKAGE_NAME.zip"
 
-        # 解压到临时目录
-        $temp_dir = "${{ env.BUILD_DIR }}/webui_temp"
-        mkdir $temp_dir
-        Expand-Archive -Path $zip_file -DestinationPath $temp_dir
+      - name: Save the tested ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.PACKAGE_NAME }}
+          path: ${{ env.BUILD_DIR }}/${{ env.PACKAGE_NAME }}.zip
+          if-no-files-found: error
 
-        New-Item -ItemType Directory -Force -Path "${{ env.DIST_DIR }}/web"
-
-        # 移动 dist 文件夹到目标位置
-        Copy-Item -Path "$temp_dir/dist/*" -Destination "${{ env.DIST_DIR }}/web" -Force -Recurse
-
-    - name: Copy startup scripts
-      run: |
-        Copy-Item ".github/quickstarts/windows/scripts/*" -Destination "${{ env.DIST_DIR }}/" -Recurse
-        # 拷贝 data 文件夹
-        Copy-Item -Path "${{ github.workspace }}/data" -Destination "${{ env.DIST_DIR }}/" -Recurse
-
-    - name: Upload workflow artifacts
-      uses: actions/upload-artifact@v4
-      with:
-        name: ${{ env.PACKAGE_NAME }}
-        path: ${{ env.DIST_DIR }}
-
-    - name: Create release archive
-      if: startsWith(github.ref, 'refs/tags/')
-      run: |
-        Compress-Archive -Path "${{ env.DIST_DIR }}/*" -DestinationPath "${{ env.BUILD_DIR }}/${{ env.PACKAGE_NAME }}.zip"
-
-    - name: Upload release archive
-      if: startsWith(github.ref, 'refs/tags/')
-      uses: svenstaro/upload-release-action@v2
-      with:
-        repo_token: ${{ secrets.GITHUB_TOKEN }}
-        file: ${{ env.BUILD_DIR }}/${{ env.PACKAGE_NAME }}.zip
-        asset_name: Windows-quickstart-kirara-ai-${{ github.ref_name }}.zip
-        tag: ${{ github.ref_name }}
-        overwrite: false
-        body: "Windows x64 用户的快速启动包"
+  publish:
+    if: github.event_name == 'release' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ env.PACKAGE_NAME }}
+      - name: Attach the tested ZIP to the existing release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$RELEASE_TAG" "$PACKAGE_NAME.zip" --repo "$GITHUB_REPOSITORY"

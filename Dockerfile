@@ -1,5 +1,5 @@
 # 第一阶段：构建wheel包
-FROM python:3.11-slim AS builder
+FROM python:3.11-slim-bookworm AS builder
 
 WORKDIR /build
 COPY . .
@@ -7,7 +7,7 @@ RUN python -m pip install build && \
     python -m build
 
 # 第二阶段：运行环境
-FROM python:3.11-slim-bullseye
+FROM python:3.11-slim-bookworm
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -20,9 +20,7 @@ RUN apt-get -yqq update && \
         wkhtmltopdf \
         ffmpeg \
         curl \
-        jq \
-        libmagic1 \
-        unzip && \
+        libmagic1 && \
     apt-get -yq clean && \
     apt-get -yq purge --auto-remove -o APT::AutoRemove::RecommendsImportant=false && \
     rm -rf /var/lib/apt/lists/*
@@ -33,22 +31,19 @@ WORKDIR /app
 # 复制第一阶段构建的wheel包并安装
 COPY --from=builder /build/dist/*.whl /app/
 
-# 下载Web UI并安装依赖
-RUN PACKAGE_INFO=$(curl -s https://registry.npmjs.org/kirara-ai-webui) && \
-    LATEST_VERSION=$(printf %s $PACKAGE_INFO | jq -r '.["dist-tags"].latest') && \
-    TARBALL_URL=$(printf %s $PACKAGE_INFO | jq -r --arg VERSION "$LATEST_VERSION" '.versions[$VERSION].dist.tarball') && \
-    curl -L -o webui.tgz "$TARBALL_URL" && \
-    mkdir -p /tmp/webui && \
+# Use the same published WebUI version as the Windows Quickstart.
+ARG WEBUI_VERSION=0.1.0
+RUN curl -fsSL "https://registry.npmjs.org/kirara-ai-webui/-/kirara-ai-webui-${WEBUI_VERSION}.tgz" -o webui.tgz && \
+    mkdir -p /tmp/webui /app/web && \
     tar -xzf webui.tgz -C /tmp/webui && \
-    mkdir -p /app/web && \
-    cp -r /tmp/webui/package/dist/* /app/web/ && \
+    cp -r /tmp/webui/package/dist/. /app/web/ && \
+    test -s /app/web/index.html && \
     rm -rf /tmp/webui webui.tgz && \
     pip install --no-cache-dir *.whl && \
-    pip cache purge && \
     rm *.whl
 
 # 移除不再需要的包
-RUN apt-get -yqq remove --purge curl jq unzip
+RUN apt-get -yqq remove --purge curl
 
 # 复制应用代码
 COPY ./docker/start.sh /app/docker/
