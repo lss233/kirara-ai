@@ -80,7 +80,7 @@ jobs:
         run: |
           Copy-Item '.github/quickstarts/windows/scripts/*' -Destination $env:DIST_DIR -Recurse
           Copy-Item 'data' -Destination $env:DIST_DIR -Recurse
-          tar.exe -a -cf "$env:BUILD_DIR/$env:PACKAGE_NAME.zip" -C $env:DIST_DIR .
+          python -c "import os, shutil; shutil.make_archive(os.path.join(os.environ['BUILD_DIR'], os.environ['PACKAGE_NAME']), 'zip', root_dir=os.environ['DIST_DIR'])"
           if ($LASTEXITCODE -ne 0) { throw 'Quickstart archive creation failed' }
 
       - name: Start the extracted ZIP with existing data

@@ -3,20 +3,31 @@ set -euo pipefail
 
 image="${1:?pass the locally loaded image}"
 fixture="$(mktemp -d)"
+volume=""
 container=""
 cleanup() {
+    local status=$?
     if [[ -n "$container" ]]; then
-        docker logs "$container"
+        if ((status != 0)); then
+            docker logs "$container"
+        fi
         docker rm -f "$container" >/dev/null
+    fi
+    if [[ -n "$volume" ]]; then
+        docker volume rm "$volume" >/dev/null
     fi
     rm -rf "$fixture"
 }
 trap cleanup EXIT
 
-# The existing data volume is mounted at the path used by the release.
-printf 'keep existing data\n' > "$fixture/keep.txt"
-printf 'web:\n  host: 0.0.0.0\n  port: 8080\n' > "$fixture/config.yaml"
-container="$(docker run -d -p 127.0.0.1::8080 -v "$fixture:/app/data" "$image")"
+# Docker owns the volume, including the venv created by the app as root.
+volume="$(docker volume create)"
+mount="type=volume,source=$volume,target=/app/data"
+docker run --rm --mount "$mount" --entrypoint /bin/bash "$image" -ec '
+    printf "keep existing data\n" > /app/data/keep.txt
+    printf "web:\n  host: 0.0.0.0\n  port: 8080\n" > /app/data/config.yaml
+'
+container="$(docker run -d -p 127.0.0.1::8080 --mount "$mount" "$image")"
 address="$(docker port "$container" 8080/tcp)"
 ready=false
 for ((attempt=0; attempt<60; attempt++)); do
@@ -30,9 +41,10 @@ for ((attempt=0; attempt<60; attempt++)); do
     sleep 2
 done
 "$ready"
-docker exec "$container" test -s /app/web/index.html
-docker exec "$container" cmp /app/web/index.html /app/data/served.html
-grep -qx 'keep existing data' "$fixture/keep.txt"
+docker cp "$container:/app/web/index.html" "$fixture/index.html"
+test -s "$fixture/index.html"
+cmp "$fixture/index.html" "$fixture/served.html"
+docker exec "$container" grep -qx 'keep existing data' /app/data/keep.txt
 docker exec "$container" ffmpeg -version
 docker exec "$container" ffprobe -version
 docker exec "$container" wkhtmltopdf --version
